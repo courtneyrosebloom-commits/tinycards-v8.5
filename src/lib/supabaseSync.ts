@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Card, DailyStat, ProfileId, ReviewState, Settings } from './types';
+import { MAX_STRENGTH } from './types';
 import { DEFAULT_PUBLISHED_TIERED_CSV_URL, DEFAULT_SHEETS_CSV_URL } from './types';
 import { getAllCards, getAllStats, putCards, putDailyStats, putReviewStates, getSettings, saveSettings } from './db';
 import { getActiveProfile, isProfileId } from './profile';
@@ -198,9 +199,7 @@ export function normalizeStats(raw: unknown): DailyStat[] {
     if (Array.isArray(obj.stats)) return normalizeStats(obj.stats);
     if (Array.isArray(obj.dailyStats)) return normalizeStats(obj.dailyStats);
     for (const [date, value] of Object.entries(obj)) {
-      // Skip the theme color stored alongside the daily rows
-      // (stats: { themeHex, stats: [...] }).
-      if (date === 'themeHex' || date === 'theme_hex') continue;
+      if (['themeHex', 'theme_hex', 'displayMode', 'display_mode', 'customShadeIndex', 'customTier', 'custom_tier', 'deckProgress'].includes(date)) continue;
       push(date, value);
     }
   }
@@ -215,6 +214,19 @@ export function displayModeFromRow(row: UserProgressRow | null | undefined): Set
 
 export function customTierFromRow(row: UserProgressRow | null | undefined): Settings['customTier'] {
   const n = row?.custom_tier;
+  return n === 1 || n === 2 || n === 3 || n === 4 ? n : undefined;
+}
+
+export function displayModeFromStats(raw: unknown): Settings['displayMode'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const value = (raw as Record<string, unknown>).displayMode ?? (raw as Record<string, unknown>).display_mode;
+  return value === 'light' || value === 'dark' || value === 'medium' || value === 'custom' ? value : undefined;
+}
+
+export function customTierFromStats(raw: unknown): Settings['customTier'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const value = (raw as Record<string, unknown>).customShadeIndex ?? (raw as Record<string, unknown>).customTier;
+  const n = typeof value === 'number' ? value : Number(value);
   return n === 1 || n === 2 || n === 3 || n === 4 ? n : undefined;
 }
 
@@ -276,19 +288,11 @@ function reviewFromCard(card: Card): ReviewState {
   };
 }
 
-function cloudErrorMessage(error: { message: string; code?: string }, action: string): string {
-  const msg = error.message || '';
-  const isRls =
-    /row-level security|permission denied|42501/i.test(msg) ||
-    (error.code ?? '') === '42501' ||
-    /PGRST\d+/.test(error.code ?? '');
-  if (isRls) {
-    return `Cloud sync ${action}: the database denied access (row-level security). Check that the anon key has policies on public.user_progress allowing this action.`;
-  }
-  if (/HTTP 4|HTTP 5|fetch|network/i.test(msg)) {
-    return `Cloud sync ${action}: could not reach the cloud (network or service issue). Check your connection and try again.`;
-  }
-  return `Cloud sync ${action}: ${msg}`;
+function cloudErrorMessage(error: { message?: string; code?: string; status?: number }, action: string): string {
+  const message = error.message?.trim() || 'Unknown Supabase error';
+  const status = typeof error.status === 'number' ? ` (HTTP ${error.status})` : '';
+  const code = error.code ? ` [${error.code}]` : '';
+  return `Cloud sync ${action}: ${message}${status}${code}`;
 }
 
 function resolveProfile(arg?: ProfileId | Settings): ProfileId {
@@ -369,8 +373,8 @@ export async function hydrateFromCloudFirst(profile: ProfileId): Promise<Hydrati
         themeHex: row?.theme_hex || statsThemeHex || settings.themeHex || '',
         // Adopt the cloud's sheet link whenever this device is still on a default.
         sheetsCsvUrl: isDefaultCsvUrl(settings.sheetsCsvUrl) && remoteCsvUrl ? remoteCsvUrl : settings.sheetsCsvUrl,
-        displayMode: displayModeFromRow(row),
-        customTier: customTierFromRow(row),
+        displayMode: displayModeFromStats(row?.stats) ?? displayModeFromRow(row),
+        customTier: customTierFromStats(row?.stats) ?? customTierFromRow(row),
         lastCloudSyncAt: Date.now(),
         profileId: profile,
       },
@@ -498,6 +502,17 @@ export async function syncProgressWithSupabase(
     profile
   );
 
+  const deckProgress = Object.fromEntries(
+    [...new Set(localCards.map((card) => card.deck))].map((deck) => {
+      const deckCards = localCards.filter((card) => card.deck === deck);
+      const reviewed = deckCards.reduce((total, card) => total + (card.reviewCount ?? 0), 0);
+      const mastery = deckCards.length === 0
+        ? 0
+        : Math.round((deckCards.reduce((total, card) => total + (card.strength ?? 0), 0) / (deckCards.length * MAX_STRENGTH)) * 100);
+      return [deck, { cards: deckCards.length, reviewed, mastery }];
+    })
+  );
+
   const payload: UserProgressRow = {
     user_id: profile,
     sheets_csv_url: sheetsCsvUrl || null,
@@ -517,13 +532,16 @@ export async function syncProgressWithSupabase(
         updatedAt: c.updatedAt,
       })),
     },
-    stats: { themeHex: themeHex || null, stats: mergedStats },
+    stats: {
+      themeHex: themeHex || null,
+      displayMode: settings.displayMode ?? 'light',
+      customShadeIndex: settings.customTier ?? 1,
+      deckProgress,
+      stats: mergedStats,
+    },
     xp,
     streak,
     last_study_date: lastStudyDate ?? null,
-    theme_hex: themeHex || null,
-    display_mode: settings.displayMode ?? null,
-    custom_tier: settings.customTier ?? null,
     updated_at: new Date().toISOString(),
   };
 

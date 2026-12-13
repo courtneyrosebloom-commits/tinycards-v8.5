@@ -1,5 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
-import { X, Check, Droplets, Sun, Moon, CloudSun, Wand2, BookOpen } from 'lucide-react';
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  X,
+  Check,
+  Droplets,
+  Sun,
+  Moon,
+  CloudSun,
+  Wand2,
+  BookOpen,
+  Users,
+  Palette,
+  Cloud,
+  RefreshCw,
+  Clock,
+  Link2,
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  Upload,
+} from 'lucide-react';
 import type { Card, DisplayMode, ProfileId, Settings } from '@/lib/types';
 import { saveSettings, exportBackup, importBackup } from '@/lib/db';
 import { syncFromCsv, parseCsv } from '@/lib/sync';
@@ -152,8 +171,29 @@ function GuideModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+export class SettingsErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="bg-white rounded-2xl border border-rose-200 p-5 text-center">
+          <h2 className="font-extrabold text-slate-800">Settings are temporarily unavailable</h2>
+          <p className="text-sm text-slate-500 mt-1">Your cards and study progress are still safe. Return to another tab and try Settings again.</p>
+          <button onClick={() => this.setState({ hasError: false })} className="mt-4 bg-brand-500 text-white font-bold rounded-xl px-4 py-2.5">Try again</button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function SettingsScreen({
-  settings,
+  settings: inputSettings,
   cards,
   profile,
   onProfileChange,
@@ -164,7 +204,18 @@ export function SettingsScreen({
   cloudSyncing,
   onCloudSync,
 }: Props) {
-  const activeProfile: ProfileId = profile ?? settings.profileId ?? 'CB';
+  const activeProfile: ProfileId = profile ?? inputSettings.profileId ?? 'CB';
+  const settings: Settings = {
+    ...inputSettings,
+    profileId: activeProfile,
+    sheetsCsvUrl: inputSettings.sheetsCsvUrl ?? '',
+    autoSync: inputSettings.autoSync ?? true,
+    streak: Number.isFinite(inputSettings.streak) ? inputSettings.streak : 0,
+    xp: Number.isFinite(inputSettings.xp) ? inputSettings.xp : 0,
+    themeHex: inputSettings.themeHex ?? '',
+    displayMode: inputSettings.displayMode ?? 'light',
+    customTier: inputSettings.customTier === 2 || inputSettings.customTier === 3 || inputSettings.customTier === 4 ? inputSettings.customTier : 1,
+  };
   const [url, setUrl] = useState(settings.sheetsCsvUrl);
   useEffect(() => {
     setUrl(settings.sheetsCsvUrl);
@@ -197,7 +248,7 @@ export function SettingsScreen({
       return;
     }
     if (!isValidHex(trimmed)) {
-      setMsg('Theme color must be a hex code like #7C3AED');
+      setMsg('Theme color must be a hex code like #2F80ED');
       setIsError(true);
       setTimeout(() => setMsg(null), 6000);
       return;

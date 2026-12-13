@@ -15,6 +15,7 @@ import {
   Users,
   Package,
   BookOpen,
+  Map,
 } from 'lucide-react';
 import type { Card, CardPack, DeckInfo, InputMode, SessionMode } from '@/lib/types';
 import { DEFAULT_PUBLISHED_TIERED_CSV_URL, DEFAULT_SHEETS_CSV_URL, MAX_STRENGTH } from '@/lib/types';
@@ -23,8 +24,9 @@ import { deckMasteryPct, masteryLevel, pickWeakest } from '@/lib/srs';
 import { DeckCard, MasteryRing } from '@/components/DeckCard';
 import { StudySession } from '@/components/StudySession';
 import { SessionStart } from '@/components/SessionStart';
-import { SettingsScreen } from '@/components/SettingsScreen';
+import { SettingsScreen, SettingsErrorBoundary } from '@/components/SettingsScreen';
 import { StatsScreen } from '@/components/StatsScreen';
+import { LearningPathScreen } from '@/components/TierRoadmap';
 import { CardEditor } from '@/components/CardEditor';
 import { CardBrowser } from '@/components/CardBrowser';
 import { CustomPacksScreen } from '@/components/CustomPacksScreen';
@@ -37,10 +39,11 @@ import { hydrateFromCloudFirst, syncProgressWithSupabase } from '@/lib/supabaseS
 import { triggerUnifiedSync } from '@/lib/unifiedSync';
 import { applyTheme, settingsThemeHex } from '@/lib/theme';
 
-type Tab = 'home' | 'packs' | 'stats' | 'settings';
+type Tab = 'home' | 'path' | 'packs' | 'stats' | 'settings';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('home');
+  const [pathDeck, setPathDeck] = useState<string | undefined>();
   const [cards, setCards] = useState<Card[]>([]);
   const [settings, setSettingsState] = useState<Awaited<ReturnType<typeof getSettings>> | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
@@ -111,8 +114,26 @@ export default function App() {
 
   // Apply the profile's theme color whenever settings change.
   useEffect(() => {
-    applyTheme(settingsThemeHex(settings));
+    applyTheme(settingsThemeHex(settings), settings?.displayMode ?? 'light', settings?.customTier ?? 1);
   }, [settings]);
+
+  const doSheetSync = useCallback(async () => {
+    const p = activeProfileRef.current;
+    setSyncing(true);
+    setSyncError(false);
+    try {
+      const current = await getSettings(p);
+      const csv = await fetchCsv(current.sheetsCsvUrl);
+      const result = await syncFromCsv(csv, undefined, p);
+      setSyncMsg(`Sheets sync complete: ${result.added} new, ${result.updated} updated`);
+      await refresh(p);
+    } catch (error) {
+      setSyncError(true);
+      setSyncMsg(error instanceof Error ? error.message : 'Sheets sync failed.');
+    } finally {
+      setSyncing(false);
+    }
+  }, [refresh]);
 
   const doCloudSync = useCallback(
     async (silent: boolean, profile?: ProfileId) => {
@@ -515,6 +536,10 @@ export default function App() {
                         setSessionStart({ cards: scoped.length > 0 ? scoped : deckCards, title: d.name });
                       }}
                       onPracticeTiers={(tcards, ttitle) => setSessionStart({ cards: tcards, title: ttitle })}
+                      onOpenPath={() => {
+                        setPathDeck(d.name);
+                        setTab('path');
+                      }}
                       profile={activeProfile}
                     />
                   );
@@ -551,6 +576,17 @@ export default function App() {
           </>
         )}
 
+        {tab === 'path' && (
+          <LearningPathScreen
+            decks={decks}
+            cards={cards}
+            profile={activeProfile}
+            selectedDeck={pathDeck}
+            onDeckChange={setPathDeck}
+            onPractice={(pathCards, title) => setSessionStart({ cards: pathCards, title })}
+          />
+        )}
+
         {tab === 'packs' && (
           <CustomPacksScreen
             key={activeProfile}
@@ -575,28 +611,34 @@ export default function App() {
           <StatsScreen key={activeProfile} cards={cards} profile={activeProfile} onDrill={() => setSessionStart({ cards: pickWeakest(cards, 10), title: 'Drill weakest cards' })} />
         )}
         {tab === 'settings' && (
-          <SettingsScreen
-            key={activeProfile}
+          <SettingsErrorBoundary key={activeProfile}>
+            <SettingsScreen
+              key={activeProfile}
             settings={settings}
             cards={cards}
             profile={activeProfile}
             onProfileChange={(p) => void switchProfile(p)}
-            onRefresh={() => void refresh(activeProfile)}
+              onRefresh={() => {
+                void refresh(activeProfile);
+                void doCloudSync(true, activeProfile);
+              }}
             syncMessage={syncMsg}
             syncing={syncing}
-            onSync={() => doSync(false)}
+              onSync={() => void doSheetSync()}
             cloudSyncing={cloudSyncing}
-            onCloudSync={() => void doCloudSync(false)}
-          />
+              onCloudSync={() => void doCloudSync(false)}
+            />
+          </SettingsErrorBoundary>
         )}
       </main>
 
       {/* Bottom tab bar */}
       <nav className="fixed bottom-0 inset-x-0 z-20 bg-white border-t border-slate-200 pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-lg mx-auto grid grid-cols-4">
+        <div className="max-w-lg mx-auto grid grid-cols-5">
           {(
             [
               ['home', Layers, 'Decks'],
+              ['path', Map, 'Path'],
               ['packs', Package, 'Packs'],
               ['stats', BarChart3, 'Stats'],
               ['settings', SettingsIcon, 'Settings'],

@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Play, Award, Lock, Plus, Check } from 'lucide-react';
 import type { Card, DeckInfo, ProfileId } from '@/lib/types';
 import { CardImage } from '@/components/CardImage';
-import { TierRoadmap } from '@/components/TierRoadmap';
 import { computeTiers, cardTier, TIER_UNLOCK_ACCURACY, getTierScope, setTierScope, type TierScope } from '@/lib/tiers';
 
 interface Props {
@@ -11,6 +10,7 @@ interface Props {
   mastery: number; // 0-100
   onStudy: () => void;
   onPracticeTiers?: (cards: Card[], title: string) => void;
+  onOpenPath?: () => void;
   profile?: ProfileId;
 }
 
@@ -162,7 +162,7 @@ function TierPickerMenu({
   );
 }
 
-export function DeckCard({ deck, cards, mastery, onStudy, onPracticeTiers, profile }: Props) {
+export function DeckCard({ deck, cards, mastery, onStudy, onPracticeTiers, onOpenPath, profile }: Props) {
   const [tierScope, setTierScopeState] = useState<TierScope | null>(() => getTierScope(profile, deck.name));
   function changeScope(scope: TierScope) {
     setTierScopeState(scope);
@@ -206,14 +206,13 @@ export function DeckCard({ deck, cards, mastery, onStudy, onPracticeTiers, profi
       >
         <Play size={15} fill="currentColor" /> Study this deck
       </button>
-      {onPracticeTiers && (
-        <TierRoadmap
-          deckName={deck.name}
-          cards={cards}
-          scope={tierScope}
-          onScopeChange={changeScope}
-          onPractice={onPracticeTiers}
-        />
+      {onOpenPath && (
+        <button
+          onClick={onOpenPath}
+          className="w-full bg-white active:bg-brand-50 text-brand-700 font-bold text-sm py-2.5 flex items-center justify-center gap-1.5 transition-colors border-t border-slate-100"
+        >
+          <Award size={15} /> Learning path
+        </button>
       )}
     </div>
   );
