@@ -15,7 +15,7 @@ import {
   Users,
   Package,
   BookOpen,
-  Map,
+  Map as MapIcon,
 } from 'lucide-react';
 import type { Card, CardPack, DeckInfo, InputMode, SessionMode } from '@/lib/types';
 import { DEFAULT_PUBLISHED_TIERED_CSV_URL, DEFAULT_SHEETS_CSV_URL, MAX_STRENGTH } from '@/lib/types';
@@ -638,7 +638,7 @@ export default function App() {
           {(
             [
               ['home', Layers, 'Decks'],
-              ['path', Map, 'Path'],
+              ['path', MapIcon, 'Path'],
               ['packs', Package, 'Packs'],
               ['stats', BarChart3, 'Stats'],
               ['settings', SettingsIcon, 'Settings'],
